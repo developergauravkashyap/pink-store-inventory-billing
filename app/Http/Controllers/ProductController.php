@@ -61,7 +61,7 @@ class ProductController extends Controller
 
         $imagePath = null;
         if ($request->hasFile('image')) {
-            $imagePath = $request->file('image')->store('products', 'public');
+            $imagePath = Storage::disk('public')->putFile('products', $request->file('image'));
         }
 
         $product = Product::create([
@@ -107,10 +107,13 @@ class ProductController extends Controller
 
         $imagePath = $product->image;
         if ($request->hasFile('image')) {
-            if ($imagePath) {
-                Storage::disk('public')->delete($imagePath);
+            $newImagePath = Storage::disk('public')->putFile('products', $request->file('image'));
+            if ($newImagePath) {
+                if ($imagePath && Storage::disk('public')->exists($imagePath)) {
+                    Storage::disk('public')->delete($imagePath);
+                }
+                $imagePath = $newImagePath;
             }
-            $imagePath = $request->file('image')->store('products', 'public');
         }
 
         $product->update([

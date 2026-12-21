@@ -51,6 +51,13 @@ class ProductVariant extends Model
             ->orderBy('id', 'asc');
     }
 
+    public function latestBatch()
+    {
+        return $this->hasOne(InventoryBatch::class, 'product_variant_id')
+            ->orderByDesc('purchase_date')
+            ->orderByDesc('id');
+    }
+
     public function movements()
     {
         return $this->hasMany(InventoryMovement::class, 'product_variant_id');

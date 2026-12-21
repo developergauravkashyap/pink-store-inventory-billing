@@ -40,19 +40,9 @@
             @foreach($initialVariants as $v)
                 @php
                     $stock = (int) $v->available_stock;
-                    $payload = [
-                        'id' => $v->id,
-                        'product_name' => $v->product->name ?? 'Product',
-                        'category' => $v->product->category->name ?? '',
-                        'size' => $v->size,
-                        'color' => $v->color,
-                        'sku' => $v->sku,
-                        'barcode' => $v->barcode,
-                        'mrp' => (float) $v->mrp,
-                        'selling_price' => (float) $v->selling_price,
-                        'tax_rate' => (float) ($v->product->tax_rate ?? 0),
-                        'stock' => $stock,
-                    ];
+                    $payload = $initialVariantPayloads[$v->id];
+                    $buyPrice = $payload['buy_price'] ?? null;
+                    $distinctRates = $isAdmin ? collect($payload['fifo_batches'] ?? [])->pluck('rate')->unique()->count() : 0;
                 @endphp
                 <div class="col-6 col-md-4 col-xxl-3">
                     <div class="ps-pos-product-card {{ $stock <= 0 ? 'out-of-stock' : '' }}" data-variant='@json($payload)'>
@@ -62,14 +52,29 @@
                                 {{ $stock <= 0 ? 'Out' : $stock . ' left' }}
                             </span>
                         </div>
-                        <div class="fw-semibold small text-dark text-truncate" title="{{ $v->product->name ?? '' }}">{{ $v->product->name ?? 'Product' }}</div>
+                        <div class="mb-2 rounded-2 overflow-hidden bg-pink-soft d-flex align-items-center justify-content-center" style="height:82px;">
+                            @if($payload['image_url'])
+                                <img src="{{ $payload['image_url'] }}" alt="{{ $payload['product_name'] }}" class="w-100 h-100 object-fit-cover">
+                            @else
+                                <i class="bi bi-bag-heart text-pink fs-3 opacity-50"></i>
+                            @endif
+                        </div>
+                        <div class="fw-semibold small text-dark text-truncate" title="{{ $payload['product_name'] }}">{{ $payload['product_name'] }}</div>
                         <div class="text-muted" style="font-size:0.75rem;">{{ $v->color }} · <span class="font-monospace">{{ substr($v->barcode, -6) }}</span></div>
                         <div class="d-flex justify-content-between align-items-baseline mt-2">
-                            <span class="fw-bold text-pink">₹{{ number_format($v->selling_price, 2) }}</span>
+                            <span class="fw-bold text-pink">Sale: ₹{{ number_format($v->selling_price, 2) }}</span>
                             @if($v->mrp > $v->selling_price)
                                 <span class="text-muted text-decoration-line-through" style="font-size:0.72rem;">₹{{ number_format($v->mrp, 0) }}</span>
                             @endif
                         </div>
+                        @if($isAdmin)
+                            <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top" style="font-size:0.72rem;">
+                                <span class="text-muted">Buy: <strong class="text-dark">{{ $buyPrice !== null ? '₹' . number_format($buyPrice, 2) : '—' }}</strong></span>
+                                @if($distinctRates > 1)
+                                    <span class="badge bg-info-subtle text-info-emphasis" style="font-size:0.65rem;">FIFO ({{ $distinctRates }} rates)</span>
+                                @endif
+                            </div>
+                        @endif
                     </div>
                 </div>
             @endforeach
@@ -125,10 +130,33 @@
                 <span class="text-muted">Tax (GST)</span>
                 <span class="fw-semibold" id="sumTax">₹0.00</span>
             </div>
-            <div class="d-flex justify-content-between align-items-center py-2 px-3 rounded-3 mb-3" style="background:var(--ps-charcoal);color:#fff;">
+            <div class="d-flex justify-content-between align-items-center py-2 px-3 rounded-3 mb-2" style="background:var(--ps-charcoal);color:#fff;">
                 <span class="fw-bold">GRAND TOTAL</span>
                 <span class="fs-4 fw-bold" style="color:#f9a8d4;" id="sumGrandTotal">₹0.00</span>
             </div>
+
+            @if($isAdmin)
+            <div class="p-2 px-3 rounded-3 border bg-white mb-3" id="adminMarginBox">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="fw-bold text-uppercase text-muted" style="font-size:0.68rem;letter-spacing:0.04em;">
+                        <i class="bi bi-shield-lock text-pink me-1"></i>Admin FIFO Cost &amp; Profit
+                    </span>
+                    <span class="badge bg-secondary-subtle text-secondary-emphasis" id="sumProfitMarginBadge" style="font-size:0.68rem;">0.0%</span>
+                </div>
+                <div class="d-flex justify-content-between small mb-1">
+                    <span class="text-muted">Total Purchase Cost (FIFO)</span>
+                    <span class="fw-semibold text-dark" id="sumFifoCost">₹0.00</span>
+                </div>
+                <div class="d-flex justify-content-between small mb-1">
+                    <span class="text-muted">Net Revenue (ex-tax)</span>
+                    <span class="fw-semibold text-dark" id="sumNetRevenue">₹0.00</span>
+                </div>
+                <div class="d-flex justify-content-between small fw-bold pt-1 border-top">
+                    <span class="text-muted">Estimated Profit</span>
+                    <span class="text-success" id="sumEstProfit">₹0.00</span>
+                </div>
+            </div>
+            @endif
 
             <!-- Payment Method -->
             <div class="mb-2">
@@ -225,9 +253,50 @@
 
 @push('scripts')
 <script>
+const IS_ADMIN = @json($isAdmin);
 let cart = [];
 let activeCategory = '';
 let manualPaidEdited = false;
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function calcItemFifoCost(item) {
+    if (!IS_ADMIN) {
+        return { totalCost: 0, avgRate: 0, breakdown: [] };
+    }
+
+    let remaining = item.quantity;
+    let totalCost = 0;
+    const batches = Array.isArray(item.fifo_batches) ? item.fifo_batches : [];
+    const breakdown = [];
+
+    for (const b of batches) {
+        if (remaining <= 0) break;
+        const avail = parseInt(b.qty, 10) || 0;
+        if (avail <= 0) continue;
+        const take = Math.min(remaining, avail);
+        const rate = parseFloat(b.rate) || 0;
+        totalCost += take * rate;
+        breakdown.push({ qty: take, rate, batch_no: b.batch_no || '' });
+        remaining -= take;
+    }
+
+    if (remaining > 0 && item.buy_price !== null && item.buy_price !== undefined) {
+        const fallbackRate = parseFloat(item.buy_price) || 0;
+        totalCost += remaining * fallbackRate;
+        breakdown.push({ qty: remaining, rate: fallbackRate, batch_no: 'Est.' });
+    }
+
+    const avgRate = item.quantity > 0 ? totalCost / item.quantity : (parseFloat(item.buy_price) || 0);
+    return { totalCost, avgRate, breakdown };
+}
 
 function focusScanner() {
     const el = document.getElementById('barcodeInput');
@@ -272,9 +341,13 @@ function addToCart(variant) {
         }
         existing.quantity += 1;
         existing.stock = variant.stock;
+        if (IS_ADMIN) {
+            existing.buy_price = variant.buy_price ?? existing.buy_price ?? null;
+            existing.fifo_batches = Array.isArray(variant.fifo_batches) ? variant.fifo_batches : (existing.fifo_batches || []);
+        }
         showFeedback(`Updated qty: ${variant.product_name} (${variant.size}/${variant.color}) × ${existing.quantity}`);
     } else {
-        cart.push({
+        const cartItem = {
             id: variant.id,
             product_name: variant.product_name,
             size: variant.size,
@@ -284,8 +357,14 @@ function addToCart(variant) {
             tax_rate: parseFloat(variant.tax_rate || 0),
             stock: parseInt(variant.stock, 10),
             quantity: 1,
-            discount_amount: 0
-        });
+            discount_amount: 0,
+            image_url: variant.image_url || null
+        };
+        if (IS_ADMIN) {
+            cartItem.buy_price = variant.buy_price ?? null;
+            cartItem.fifo_batches = Array.isArray(variant.fifo_batches) ? variant.fifo_batches : [];
+        }
+        cart.push(cartItem);
         showFeedback(`Added: ${variant.product_name} (${variant.size}/${variant.color})`);
     }
     playBeep(true);
@@ -293,7 +372,7 @@ function addToCart(variant) {
 }
 
 function calcTotals() {
-    let subtotal = 0, itemDisc = 0, tax = 0;
+    let subtotal = 0, itemDisc = 0, tax = 0, totalFifoCost = 0;
     cart.forEach(item => {
         const gross = item.unit_price * item.quantity;
         const disc = Math.min(gross, parseFloat(item.discount_amount) || 0);
@@ -302,17 +381,25 @@ function calcTotals() {
         subtotal += gross;
         itemDisc += disc;
         tax += lineTax;
+        if (IS_ADMIN) {
+            totalFifoCost += calcItemFifoCost(item).totalCost;
+        }
     });
     const afterItem = Math.max(0, subtotal - itemDisc);
     const billDisc = Math.min(afterItem, Math.max(0, parseFloat(document.getElementById('billDiscountInput').value) || 0));
-    const grand = Math.max(0, afterItem - billDisc + tax);
-    return { subtotal, itemDisc, billDisc, tax, grand };
+    const netRevenue = Math.max(0, afterItem - billDisc);
+    const grand = Math.max(0, netRevenue + tax);
+    const estProfit = IS_ADMIN ? (netRevenue - totalFifoCost) : 0;
+    const profitMargin = (IS_ADMIN && netRevenue > 0) ? ((estProfit / netRevenue) * 100) : 0;
+    return { subtotal, itemDisc, billDisc, tax, grand, afterItem, netRevenue, totalFifoCost, estProfit, profitMargin };
 }
 
 function renderCart() {
     const container = document.getElementById('cartItemsContainer');
     const totalQty = cart.reduce((s, i) => s + i.quantity, 0);
     document.getElementById('cartCountBadge').textContent = totalQty;
+
+    const t = calcTotals();
 
     if (cart.length === 0) {
         container.innerHTML = `<div class="text-center text-muted py-5 px-3 small">
@@ -325,13 +412,32 @@ function renderCart() {
             const disc = Math.min(gross, parseFloat(item.discount_amount) || 0);
             const taxable = gross - disc;
             const lineTotal = taxable + (taxable * (item.tax_rate / 100));
+
+            let adminLineHtml = '';
+            if (IS_ADMIN) {
+                const fifo = calcItemFifoCost(item);
+                const billDiscShare = t.afterItem > 0 ? taxable * (t.billDisc / t.afterItem) : 0;
+                const lineNetRev = taxable - billDiscShare;
+                const lineProfit = lineNetRev - fifo.totalCost;
+                const profitCls = lineProfit >= 0 ? 'text-success' : 'text-danger';
+                const batchHint = fifo.breakdown.length > 1
+                    ? `<div class="text-muted" style="font-size:0.68rem;">FIFO: ${fifo.breakdown.map(b => `${b.qty}×₹${b.rate.toFixed(2)}`).join(' + ')}</div>`
+                    : '';
+                adminLineHtml = `
+                <div class="d-flex justify-content-between align-items-center mt-1 px-2 py-1 rounded bg-light" style="font-size:0.7rem;">
+                    <span class="text-muted">${fifo.breakdown.length > 1 ? 'Avg ' : ''}Buy: <strong class="text-dark">₹${fifo.avgRate.toFixed(2)}</strong> · Cost: <strong class="text-dark">₹${fifo.totalCost.toFixed(2)}</strong></span>
+                    <span class="fw-semibold ${profitCls}">Profit: ${lineProfit >= 0 ? '' : '-'}₹${Math.abs(lineProfit).toFixed(2)}</span>
+                </div>
+                ${batchHint}`;
+            }
+
             return `
             <div class="p-2 px-3 border-bottom">
                 <div class="d-flex justify-content-between align-items-start gap-2">
                     <div class="min-w-0">
-                        <div class="fw-semibold small text-dark text-truncate">${item.product_name}</div>
+                        <div class="fw-semibold small text-dark text-truncate">${escapeHtml(item.product_name)}</div>
                         <div class="text-muted" style="font-size:0.72rem;">
-                            <span class="badge bg-dark">${item.size}</span> ${item.color} · ₹${item.unit_price.toFixed(2)} · Stock: ${item.stock}
+                            <span class="badge bg-dark">${escapeHtml(item.size)}</span> ${escapeHtml(item.color)} · Sale: ₹${item.unit_price.toFixed(2)} · Stock: ${item.stock}
                         </div>
                     </div>
                     <button type="button" class="btn btn-sm text-danger p-0" onclick="removeItem(${idx})"><i class="bi bi-x-lg"></i></button>
@@ -348,15 +454,26 @@ function renderCart() {
                     </div>
                     <div class="fw-bold text-dark small">₹${lineTotal.toFixed(2)}</div>
                 </div>
+                ${adminLineHtml}
             </div>`;
         }).join('');
     }
 
-    const t = calcTotals();
     document.getElementById('sumSubtotal').textContent = '₹' + t.subtotal.toFixed(2);
     document.getElementById('sumItemDisc').textContent = '-₹' + t.itemDisc.toFixed(2);
     document.getElementById('sumTax').textContent = '₹' + t.tax.toFixed(2);
     document.getElementById('sumGrandTotal').textContent = '₹' + t.grand.toFixed(2);
+
+    if (IS_ADMIN) {
+        document.getElementById('sumFifoCost').textContent = '₹' + t.totalFifoCost.toFixed(2);
+        document.getElementById('sumNetRevenue').textContent = '₹' + t.netRevenue.toFixed(2);
+        const profitEl = document.getElementById('sumEstProfit');
+        const badgeEl = document.getElementById('sumProfitMarginBadge');
+        profitEl.textContent = (t.estProfit >= 0 ? '₹' : '-₹') + Math.abs(t.estProfit).toFixed(2);
+        profitEl.className = t.estProfit >= 0 ? 'text-success' : 'text-danger';
+        badgeEl.textContent = t.profitMargin.toFixed(1) + '%';
+        badgeEl.className = 'badge ' + (t.estProfit >= 0 ? 'bg-success-subtle text-success-emphasis' : 'bg-danger-subtle text-danger-emphasis');
+    }
 
     const method = document.querySelector('input[name="payMethod"]:checked').value;
     if (!manualPaidEdited && ['cash', 'upi', 'card'].includes(method)) {
@@ -448,20 +565,39 @@ function loadProducts() {
             }
             grid.innerHTML = res.items.map(v => {
                 const out = v.stock <= 0;
-                const badgeCls = out ? 'bg-danger' : (v.stock <= 5 ? 'bg-warning text-dark' : 'bg-success');
+                const reorder = parseInt(v.reorder_level ?? 5, 10);
+                const badgeCls = out ? 'bg-danger' : (v.stock <= reorder ? 'bg-warning text-dark' : 'bg-success');
                 const jsonStr = JSON.stringify(v).replace(/'/g, '&#39;');
+                const imgHtml = v.image_url
+                    ? `<img src="${escapeHtml(v.image_url)}" alt="${escapeHtml(v.product_name)}" class="w-100 h-100 object-fit-cover">`
+                    : `<i class="bi bi-bag-heart text-pink fs-3 opacity-50"></i>`;
+
+                let adminBuyHtml = '';
+                if (IS_ADMIN) {
+                    const buyStr = (v.buy_price !== null && v.buy_price !== undefined) ? `₹${parseFloat(v.buy_price).toFixed(2)}` : '—';
+                    const distinctRates = Array.isArray(v.fifo_batches) ? new Set(v.fifo_batches.map(b => parseFloat(b.rate))).size : 0;
+                    adminBuyHtml = `<div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top" style="font-size:0.72rem;">
+                        <span class="text-muted">Buy: <strong class="text-dark">${buyStr}</strong></span>
+                        ${distinctRates > 1 ? `<span class="badge bg-info-subtle text-info-emphasis" style="font-size:0.65rem;">FIFO (${distinctRates} rates)</span>` : ''}
+                    </div>`;
+                }
+
                 return `<div class="col-6 col-md-4 col-xxl-3">
                     <div class="ps-pos-product-card ${out ? 'out-of-stock' : ''}" data-variant='${jsonStr}'>
                         <div class="d-flex justify-content-between align-items-start mb-1">
-                            <span class="badge bg-dark">${v.size}</span>
+                            <span class="badge bg-dark">${escapeHtml(v.size)}</span>
                             <span class="badge ${badgeCls}">${out ? 'Out' : v.stock + ' left'}</span>
                         </div>
-                        <div class="fw-semibold small text-dark text-truncate">${v.product_name}</div>
-                        <div class="text-muted" style="font-size:0.75rem;">${v.color} · <span class="font-monospace">${v.barcode.slice(-6)}</span></div>
-                        <div class="d-flex justify-content-between align-items-baseline mt-2">
-                            <span class="fw-bold text-pink">₹${v.selling_price.toFixed(2)}</span>
-                            ${v.mrp > v.selling_price ? `<span class="text-muted text-decoration-line-through" style="font-size:0.72rem;">₹${v.mrp.toFixed(0)}</span>` : ''}
+                        <div class="mb-2 rounded-2 overflow-hidden bg-pink-soft d-flex align-items-center justify-content-center" style="height:82px;">
+                            ${imgHtml}
                         </div>
+                        <div class="fw-semibold small text-dark text-truncate" title="${escapeHtml(v.product_name)}">${escapeHtml(v.product_name)}</div>
+                        <div class="text-muted" style="font-size:0.75rem;">${escapeHtml(v.color)} · <span class="font-monospace">${escapeHtml(v.barcode).slice(-6)}</span></div>
+                        <div class="d-flex justify-content-between align-items-baseline mt-2">
+                            <span class="fw-bold text-pink">Sale: ₹${parseFloat(v.selling_price).toFixed(2)}</span>
+                            ${v.mrp > v.selling_price ? `<span class="text-muted text-decoration-line-through" style="font-size:0.72rem;">₹${parseFloat(v.mrp).toFixed(0)}</span>` : ''}
+                        </div>
+                        ${adminBuyHtml}
                     </div>
                 </div>`;
             }).join('');

@@ -46,7 +46,7 @@
                 <th>Product</th>
                 <th>Size / Color</th>
                 <th class="center">Qty</th>
-                <th class="right">Unit Price</th>
+                <th class="right">Sale Price</th>
                 <th class="right">Disc</th>
                 <th class="right">Tax</th>
                 <th class="right">Total</th>

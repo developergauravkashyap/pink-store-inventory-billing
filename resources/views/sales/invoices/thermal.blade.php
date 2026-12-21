@@ -66,7 +66,11 @@
             <tbody>
                 @foreach($sale->items as $item)
                 <tr>
-                    <td>{{ $item->product_name }}<br><small>{{ $item->size }}/{{ $item->color }}</small></td>
+                    <td>
+                        {{ $item->product_name }}<br>
+                        <small>{{ $item->size }}/{{ $item->color }}</small>
+                        @if($item->discount_amount > 0)<br><small>Disc: -₹{{ number_format($item->discount_amount, 2) }}</small>@endif
+                    </td>
                     <td class="center">{{ $item->quantity }}</td>
                     <td class="right">{{ number_format($item->unit_price, 0) }}</td>
                     <td class="right">{{ number_format($item->line_total, 2) }}</td>

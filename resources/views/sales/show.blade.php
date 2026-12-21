@@ -37,6 +37,21 @@
             <div class="d-flex justify-content-between small mb-1"><span class="text-muted">Grand Total</span><strong>₹{{ number_format($sale->grand_total, 2) }}</strong></div>
             <div class="d-flex justify-content-between small mb-1"><span class="text-muted">Paid</span><strong class="text-success">₹{{ number_format($sale->paid_amount, 2) }}</strong></div>
             <div class="d-flex justify-content-between"><span class="fw-semibold">Due</span><strong class="text-danger fs-5">₹{{ number_format($sale->due_amount, 2) }}</strong></div>
+            @if(auth()->user()->isAdmin())
+                @php
+                    $adminNetRev = max(0, (float) $sale->subtotal - (float) $sale->item_discount_total - (float) $sale->bill_discount_amount);
+                    $adminFifoCost = (float) $sale->items->sum('total_cost');
+                    $adminProfit = $adminNetRev - $adminFifoCost;
+                    $adminMargin = $adminNetRev > 0 ? ($adminProfit / $adminNetRev) * 100 : 0;
+                @endphp
+                <div class="border-top mt-2 pt-2">
+                    <div class="d-flex justify-content-between small mb-1"><span class="text-muted">FIFO Purchase Cost</span><strong class="text-dark">₹{{ number_format($adminFifoCost, 2) }}</strong></div>
+                    <div class="d-flex justify-content-between small">
+                        <span class="text-muted">Est. Profit ({{ number_format($adminMargin, 1) }}%)</span>
+                        <strong class="{{ $adminProfit >= 0 ? 'text-success' : 'text-danger' }}">{{ $adminProfit >= 0 ? '₹' : '-₹' }}{{ number_format(abs($adminProfit), 2) }}</strong>
+                    </div>
+                </div>
+            @endif
         </div>
     </div>
 </div>

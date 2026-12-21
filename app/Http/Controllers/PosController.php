@@ -21,8 +21,15 @@ class PosController extends Controller
         $categories = Category::active()->orderBy('name')->get();
         $customers = Customer::active()->orderBy('name')->get();
         $defaultTaxRate = (float) Setting::getValue('default_tax_rate', 0);
+        $isAdmin = (bool) auth()->user()?->isAdmin();
 
-        $initialVariants = ProductVariant::with('product.category')
+        $relations = ['product.category'];
+        if ($isAdmin) {
+            $relations[] = 'availableBatches';
+            $relations[] = 'latestBatch';
+        }
+
+        $initialVariants = ProductVariant::with($relations)
             ->leftJoin('inventory_batches', 'product_variants.id', '=', 'inventory_batches.product_variant_id')
             ->select(
                 'product_variants.*',
@@ -35,7 +42,10 @@ class PosController extends Controller
             ->limit(40)
             ->get();
 
-        return view('pos.index', compact('categories', 'customers', 'initialVariants', 'defaultTaxRate'));
+        $initialVariantPayloads = $initialVariants
+            ->mapWithKeys(fn ($v) => [$v->id => $this->formatVariantForPos($v, $isAdmin)]);
+
+        return view('pos.index', compact('categories', 'customers', 'initialVariants', 'initialVariantPayloads', 'defaultTaxRate', 'isAdmin'));
     }
 
     /**
@@ -48,7 +58,14 @@ class PosController extends Controller
             return response()->json(['found' => false, 'message' => 'Please scan or enter a barcode.'], 422);
         }
 
-        $variant = ProductVariant::with('product.category')
+        $isAdmin = (bool) auth()->user()?->isAdmin();
+        $relations = ['product.category'];
+        if ($isAdmin) {
+            $relations[] = 'availableBatches';
+            $relations[] = 'latestBatch';
+        }
+
+        $variant = ProductVariant::with($relations)
             ->leftJoin('inventory_batches', 'product_variants.id', '=', 'inventory_batches.product_variant_id')
             ->select(
                 'product_variants.*',
@@ -76,7 +93,7 @@ class PosController extends Controller
 
         return response()->json([
             'found' => true,
-            'variant' => $this->formatVariantForPos($variant),
+            'variant' => $this->formatVariantForPos($variant, $isAdmin),
         ]);
     }
 
@@ -87,8 +104,15 @@ class PosController extends Controller
     {
         $search = trim((string) $request->input('q', ''));
         $categoryId = $request->input('category_id');
+        $isAdmin = (bool) auth()->user()?->isAdmin();
 
-        $variants = ProductVariant::with('product.category')
+        $relations = ['product.category'];
+        if ($isAdmin) {
+            $relations[] = 'availableBatches';
+            $relations[] = 'latestBatch';
+        }
+
+        $variants = ProductVariant::with($relations)
             ->leftJoin('inventory_batches', 'product_variants.id', '=', 'inventory_batches.product_variant_id')
             ->select(
                 'product_variants.*',
@@ -114,7 +138,7 @@ class PosController extends Controller
             ->orderByDesc('available_stock')
             ->limit(50)
             ->get()
-            ->map(fn ($v) => $this->formatVariantForPos($v));
+            ->map(fn ($v) => $this->formatVariantForPos($v, $isAdmin));
 
         return response()->json(['items' => $variants]);
     }
@@ -168,9 +192,11 @@ class PosController extends Controller
         }
     }
 
-    protected function formatVariantForPos(ProductVariant $v): array
+    protected function formatVariantForPos(ProductVariant $v, ?bool $includeCosts = null): array
     {
-        return [
+        $includeCosts ??= (bool) auth()->user()?->isAdmin();
+
+        $payload = [
             'id' => $v->id,
             'product_id' => $v->product_id,
             'product_name' => $v->product->name ?? 'Product',
@@ -184,7 +210,32 @@ class PosController extends Controller
             'selling_price' => (float) $v->selling_price,
             'tax_rate' => (float) ($v->product->tax_rate ?? 0),
             'stock' => (int) ($v->available_stock ?? 0),
+            'reorder_level' => (int) $v->reorder_level,
             'image_url' => $v->product?->image_url,
         ];
+
+        // Never expose purchase cost / FIFO batch rates to non-admin users
+        if ($includeCosts) {
+            $availableBatches = $v->relationLoaded('availableBatches')
+                ? $v->availableBatches
+                : $v->availableBatches()->get();
+
+            $fifoBatches = $availableBatches->map(fn ($b) => [
+                'batch_no' => $b->batch_no,
+                'qty' => (int) $b->available_qty,
+                'rate' => round((float) $b->purchase_rate, 2),
+            ])->values()->all();
+
+            $buyPrice = !empty($fifoBatches)
+                ? $fifoBatches[0]['rate']
+                : (($v->relationLoaded('latestBatch') ? $v->latestBatch : $v->latestBatch()->first())?->purchase_rate !== null
+                    ? round((float) ($v->relationLoaded('latestBatch') ? $v->latestBatch : $v->latestBatch()->first())->purchase_rate, 2)
+                    : null);
+
+            $payload['buy_price'] = $buyPrice;
+            $payload['fifo_batches'] = $fifoBatches;
+        }
+
+        return $payload;
     }
 }

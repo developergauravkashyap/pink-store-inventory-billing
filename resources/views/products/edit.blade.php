@@ -36,6 +36,12 @@
                     <div class="col-md-4">
                         <label class="form-label small fw-semibold">Replace Image</label>
                         <input type="file" name="image" accept="image/*" class="form-control">
+                        @if($product->image_url)
+                            <div class="d-flex align-items-center gap-2 mt-2">
+                                <img src="{{ $product->image_url }}" alt="{{ $product->name }}" class="rounded-2 border object-fit-cover" style="width:48px;height:48px;">
+                                <span class="small text-muted">Current image</span>
+                            </div>
+                        @endif
                     </div>
                     <div class="col-12">
                         <label class="form-label small fw-semibold">Description</label>

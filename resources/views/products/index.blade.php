@@ -53,7 +53,7 @@
                         <td>
                             <div class="d-flex align-items-center gap-2">
                                 @if($product->image_url)
-                                    <img src="{{ $product->image_url }}" class="rounded-2 object-fit-cover" style="width:42px;height:42px;">
+                                    <img src="{{ $product->image_url }}" alt="{{ $product->name }}" class="rounded-2 object-fit-cover" style="width:42px;height:42px;">
                                 @else
                                     <div class="rounded-2 bg-pink-soft text-pink d-flex align-items-center justify-content-center" style="width:42px;height:42px;">
                                         <i class="bi bi-bag-heart"></i>

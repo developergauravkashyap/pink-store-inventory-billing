@@ -8,7 +8,7 @@
         <div class="ps-card p-3 d-flex flex-wrap gap-3 align-items-center justify-content-between">
             <div class="d-flex align-items-center gap-3">
                 @if($product->image_url)
-                    <img src="{{ $product->image_url }}" class="rounded-3 object-fit-cover" style="width:68px;height:68px;">
+                    <img src="{{ $product->image_url }}" alt="{{ $product->name }}" class="rounded-3 object-fit-cover" style="width:68px;height:68px;">
                 @else
                     <div class="rounded-3 bg-pink-soft text-pink d-flex align-items-center justify-content-center fs-2" style="width:68px;height:68px;">
                         <i class="bi bi-bag-heart-fill"></i>
