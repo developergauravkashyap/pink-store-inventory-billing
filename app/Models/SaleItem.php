@@ -1,0 +1,78 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class SaleItem extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'sale_id',
+        'product_variant_id',
+        'product_name',
+        'size',
+        'color',
+        'sku',
+        'barcode',
+        'quantity',
+        'returned_qty',
+        'mrp',
+        'unit_price',
+        'discount_amount',
+        'tax_rate',
+        'tax_amount',
+        'line_total',
+        'total_cost',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'quantity' => 'integer',
+            'returned_qty' => 'integer',
+            'mrp' => 'decimal:2',
+            'unit_price' => 'decimal:2',
+            'discount_amount' => 'decimal:2',
+            'tax_rate' => 'decimal:2',
+            'tax_amount' => 'decimal:2',
+            'line_total' => 'decimal:2',
+            'total_cost' => 'decimal:2',
+        ];
+    }
+
+    public function sale()
+    {
+        return $this->belongsTo(Sale::class)->withTrashed();
+    }
+
+    public function variant()
+    {
+        return $this->belongsTo(ProductVariant::class, 'product_variant_id')->withTrashed();
+    }
+
+    public function costs()
+    {
+        return $this->hasMany(SaleItemCost::class);
+    }
+
+    public function returnItems()
+    {
+        return $this->hasMany(SalesReturnItem::class);
+    }
+
+    public function getReturnableQtyAttribute(): int
+    {
+        return max(0, $this->quantity - $this->returned_qty);
+    }
+
+    public function getUnitNetPriceAttribute(): float
+    {
+        if ($this->quantity <= 0) {
+            return 0.0;
+        }
+        return round((float) $this->line_total / $this->quantity, 2);
+    }
+}
